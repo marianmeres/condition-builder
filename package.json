@@ -1,6 +1,6 @@
 {
   "name": "@marianmeres/condition-builder",
-  "version": "1.11.1",
+  "version": "1.12.0",
   "description": "Build SQL WHERE conditions with nested AND/OR/NOT logic: chainable fluent API, customizable validation and rendering, PostgreSQL operator symbols by default, safe PostgreSQL presets (escaped or parameterized), JSON dump/restore.",
   "license": "MIT",
   "author": "Marian Meres",
