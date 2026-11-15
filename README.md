@@ -35,17 +35,16 @@ joined by a logical join operator: `and`, `or`, `andNot`, or `orNot`.
 
 ## Installation
 
-deno
+```sh
+npm install @marianmeres/condition-builder
+```
 
 ```sh
 deno add jsr:@marianmeres/condition-builder
 ```
 
-nodejs
-
-```sh
-npm i @marianmeres/condition-builder
-```
+Plain ESM with type declarations and zero dependencies; no runtime APIs, so it runs in
+browsers, Node and any ES2022 runtime.
 
 ## Usage
 
@@ -272,6 +271,23 @@ const sql = c.toString(options);
 
 Pass a custom `startIndex` if you're stitching the condition into a larger
 query that already has parameters.
+
+## Development
+
+Node LTS (`.node-version`), pnpm, Biome, `node:test`. The source is erasable-only
+TypeScript that Node runs directly; `dist/` is built only for publishing to npm. JSR is
+served the `.ts` source (`jsr.json`).
+
+| Command                             | Does                                               |
+| ----------------------------------- | -------------------------------------------------- |
+| `pnpm install`                      | installs the dev tooling                           |
+| `pnpm test` / `pnpm run test:watch` | `node --test` over `tests/**/*.test.ts`            |
+| `pnpm run test:deno`                | the same suite on Deno, as JSR consumers run it    |
+| `pnpm run typecheck`                | `tsc --noEmit` over `src` and `tests`              |
+| `pnpm run lint` / `pnpm run format` | `biome check .` read-only / with `--write`         |
+| `pnpm run ci`                       | typecheck + lint + test, what CI runs              |
+| `pnpm run build`                    | `tsc -p tsconfig.build.json` → `dist/`             |
+| `pnpm run rp` / `pnpm run rpm`      | patch / minor release, then publish to npm and JSR |
 
 ## Changelog
 

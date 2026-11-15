@@ -1,0 +1,14 @@
+{
+  "name": "@marianmeres/condition-builder",
+  "exports": "./src/mod.ts",
+  "publish": {
+    "include": [
+      "src/**/*.ts",
+      "README.md",
+      "API.md",
+      "AGENTS.md",
+      "CHANGELOG.md",
+      "LICENSE"
+    ]
+  }
+}

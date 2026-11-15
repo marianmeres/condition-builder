@@ -11,7 +11,8 @@ TypeScript library for building SQL WHERE conditions with nested logical operato
   `LIST_OPERATORS`
 - `src/condition.ts` - `Condition` class (hierarchical AND/OR/NOT)
 - `src/presets.ts` - `pgRenderers`, `pgParameterized`, `pgLiteral`, `pgQuoteIdentifier`
-- `tests/all.test.ts` - Tests
+- `tests/all.test.ts` - Tests (`node:test`)
+- `mcp.ts` - MCP tools for the Deno-run mcp-server; not part of the package
 
 ## Core API
 
@@ -31,7 +32,11 @@ Condition.restore(json); // Restore from JSON
 
 ## Key Points
 
-- Zero runtime dependencies
+- Zero runtime dependencies; universal (no runtime APIs)
+- Node LTS + pnpm + Biome + `node:test`; erasable-only TS (no parameter properties,
+  `enum`, `namespace`); `pnpm run typecheck` is the only type gate
+- Published to npm (`dist/` built by `tsc`) and JSR (`.ts` source via `jsr.json`, no
+  version of its own); `package.json` holds the version
 - Chainable fluent API
 - Operators: `and`, `or`, `andNot`, `orNot`
 - Customizable validation and rendering
@@ -50,8 +55,12 @@ Condition.restore(json); // Restore from JSON
 ## Commands
 
 ```bash
-deno test                        # Run tests
-deno run -A scripts/build-npm.ts # Build NPM
+pnpm install          # Dev tooling
+pnpm test             # Run tests (Node)
+pnpm run ci           # typecheck + lint + test, what CI runs
+pnpm run test:deno    # Same suite on Deno, as JSR consumers run it
+pnpm run build        # tsc -> dist/ (npm)
+pnpm run jsr:check    # JSR publish dry run
 ```
 
 ## Docs

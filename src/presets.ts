@@ -8,10 +8,7 @@
  * @module
  */
 
-import type {
-	ExpressionContext,
-	ExpressionRenderersOptions,
-} from "./expression.ts";
+import type { ExpressionContext, ExpressionRenderersOptions } from "./expression.ts";
 
 /**
  * Render a PostgreSQL identifier (table or column name) by double-quoting

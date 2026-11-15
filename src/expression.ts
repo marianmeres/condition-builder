@@ -75,10 +75,7 @@ export const OPERATOR_SYMBOL: Record<keyof typeof OPERATOR, string> = {
  * Operators whose values are treated as lists (array values are rendered
  * as a parenthesized, comma-separated group).
  */
-export const LIST_OPERATORS: ReadonlySet<string> = new Set([
-	OPERATOR.in,
-	OPERATOR.nin,
-]);
+export const LIST_OPERATORS: ReadonlySet<string> = new Set([OPERATOR.in, OPERATOR.nin]);
 
 /**
  * Key of `OPERATOR`, or any custom operator string.
@@ -92,6 +89,7 @@ export type ExpressionOperator = keyof typeof OPERATOR | (string & {});
 export interface ExpressionContext {
 	key: string;
 	operator: ExpressionOperator;
+	// biome-ignore lint/suspicious/noExplicitAny: a value is whatever the caller compares against; validators and renderers read it untyped
 	value: any;
 }
 
@@ -118,7 +116,8 @@ export type Renderer = (context: ExpressionContext) => string;
  *          default rendering.
  */
 export type RendererMaybe = (
-	context: ExpressionContext
+	context: ExpressionContext,
+	// biome-ignore lint/suspicious/noConfusingVoidType: `void` admits a renderer that returns nothing on some paths; `undefined` would reject it
 ) => string | null | undefined | false | void;
 
 /** Options used for output rendering */
@@ -173,12 +172,12 @@ export interface ExpressionOptions extends ExpressionRenderersOptions {
  * `{ renderValue: undefined }` from erasing an instance-configured renderer.
  */
 function mergeOptions<T extends object>(base: T, overrides: Partial<T>): T {
-	const out: any = { ...(base ?? {}) };
-	for (const k of Object.keys(overrides) as (keyof T)[]) {
-		const v = (overrides as any)[k];
+	const out = { ...(base ?? {}) } as Record<string, unknown>;
+	for (const k of Object.keys(overrides)) {
+		const v = overrides[k as keyof T];
 		if (v !== undefined) out[k] = v;
 	}
-	return out;
+	return out as T;
 }
 
 /** @internal */
@@ -194,12 +193,23 @@ export const __mergeOptionsForTests = mergeOptions;
  * ```
  */
 export class Expression {
+	key: string;
+	operator: ExpressionOperator;
+	// biome-ignore lint/suspicious/noExplicitAny: a value is whatever the caller compares against; renderers read it untyped
+	value: any;
+	options: ExpressionOptions;
+
 	constructor(
-		public key: string,
-		public operator: ExpressionOperator,
-		public value: any,
-		public options: ExpressionOptions = {}
+		key: string,
+		operator: ExpressionOperator,
+		// biome-ignore lint/suspicious/noExplicitAny: a value is whatever the caller compares against; renderers read it untyped
+		value: any,
+		options: ExpressionOptions = {},
 	) {
+		this.key = key;
+		this.operator = operator;
+		this.value = value;
+		this.options = options;
 		this.options?.validate?.({
 			key: this.key,
 			operator: this.operator,
@@ -238,12 +248,8 @@ export class Expression {
 	 * @returns The rendered string representation of the expression.
 	 */
 	toString(options: Partial<ExpressionRenderersOptions> = {}): string {
-		const {
-			renderKey,
-			renderOperator,
-			renderValue,
-			renderExpression,
-		} = mergeOptions<ExpressionRenderersOptions>(this.options ?? {}, options);
+		const { renderKey, renderOperator, renderValue, renderExpression } =
+			mergeOptions<ExpressionRenderersOptions>(this.options ?? {}, options);
 
 		const ctx = this.toJSON();
 
@@ -257,14 +263,13 @@ export class Expression {
 		const rOp =
 			renderOperator ??
 			(({ operator }) =>
-				(OPERATOR_SYMBOL as any)[`${operator}`] || `${operator}`);
+				(OPERATOR_SYMBOL as Record<string, string | undefined>)[`${operator}`] ||
+				`${operator}`);
 		const rVal = renderValue ?? (({ value }) => `${value}`);
 
 		const valueStr =
 			Array.isArray(ctx.value) && LIST_OPERATORS.has(`${ctx.operator}`)
-				? "(" +
-					ctx.value.map((v) => rVal({ ...ctx, value: v })).join(",") +
-					")"
+				? "(" + ctx.value.map((v) => rVal({ ...ctx, value: v })).join(",") + ")"
 				: rVal(ctx);
 
 		return `${rKey(ctx)}${rOp(ctx)}${valueStr}`;

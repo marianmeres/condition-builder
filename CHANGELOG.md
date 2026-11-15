@@ -2,7 +2,32 @@
 
 ## Unreleased
 
-### Leading `andNot` / `orNot`, and skipped empty sub-conditions (2026-11-15)
+### Tooling
+
+- **Moved off Deno.** Node LTS is the dev runtime and the CI gate (GitHub Actions); pnpm,
+  `node:test`, Biome and `tsc` replace `deno test`, `deno fmt` / `deno lint` and the
+  `scripts/build-npm.ts` build. `package.json` is the manifest of record; `deno.json` and
+  `deno.lock` are gone. The source changes do not change behavior: the `Condition` and
+  `Expression` constructors declare their public fields explicitly instead of through
+  parameter properties, which Node's type stripping cannot run; internal `any`s are typed;
+  and the indexed reads in `restore()` / `toString()` are rewritten so they type-check
+  under `noUncheckedIndexedAccess` without non-null assertions.
+- **Still on npm and JSR.** npm gets `dist/` built by `tsc`; JSR keeps getting the `.ts`
+  source from `jsr.json`, which has no version of its own (`publish:jsr` passes
+  `--set-version` from `package.json`). `pnpm run test:deno` runs the same suite on Deno
+  before every JSR publish. JSR now gets only `src/` and the docs; 1.11.1 shipped the
+  whole working tree (tests, build script, `mcp.ts`, `deno.lock`, local editor settings).
+- **npm package shape.** The `exports` condition is `default` (was `import`);
+  `sideEffects: false`; `CHANGELOG.md` is now packed, `CLAUDE.md` no longer is. The built
+  JavaScript behaves as 1.11.1 (the test suite passes against both builds); it differs in
+  line wrapping and in `tsc` aliasing the `Condition` class inside its own body. The
+  `.d.ts` files are identical apart from re-exporting `./condition.ts` etc. (was
+  `./condition.js`), which TypeScript 5.9 and 7 resolve to the sibling `.d.ts` under both
+  `bundler` and `nodenext` resolution.
+
+## 1.11.1 (2026-11-15)
+
+### Leading `andNot` / `orNot`, and skipped empty sub-conditions
 
 Two `toString()` bugs that rendered a filter other than the one that was built
 ([#1](https://github.com/marianmeres/condition-builder/issues/1)).
@@ -62,7 +87,9 @@ would render the opposite filter).
 - A rejected add (the validator throws) no longer overwrites the previous entry's join
   operator.
 
-### `Condition.restore()` input validation (2026-07-17)
+## 1.11.0 (2026-07-17)
+
+### `Condition.restore()` input validation
 
 `restore()` now validates the dump shape and throws a `TypeError` on invalid data (as its
 docs always claimed), instead of silently corrupting output — potentially into SQL. Newly
@@ -93,7 +120,9 @@ by condition-parser `transform`/`preAddHook` hooks) all still restore fine. The 
 nominally-working input now rejected is a non-string truthy `key` (e.g. `key: 123` or
 `new String("a")`), which violates the published `ExpressionContext` type (`key: string`).
 
-### Audit fixes (2026-04-18)
+## 1.10.0 (2026-04-18)
+
+### Audit fixes
 
 Comprehensive audit of the package uncovered several bugs, design flaws, and missing
 features. All items below are shipped in a single change.

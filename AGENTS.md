@@ -4,10 +4,10 @@
 
 ```yaml
 name: "@marianmeres/condition-builder"
-version: "1.10.0"
+version: "1.x" # exact version: package.json
 type: "library"
-language: "TypeScript"
-runtime: ["Deno", "Node.js"]
+language: "TypeScript (erasable-only)"
+runtime: "universal (browser, Node, Deno); no runtime APIs used; developed on Node LTS"
 license: "MIT"
 repository: "https://github.com/marianmeres/condition-builder"
 ```
@@ -222,35 +222,76 @@ const sql = new Condition()
 
 ## Development
 
-```bash
-# Run tests
-deno test
+- **Stack**: TypeScript (erasable-only), Node LTS (`.node-version`), pnpm, `node:test`, Biome
+- **Registries**: npm (built `dist/`, from `package.json`) and JSR (the `.ts` source, from
+  `jsr.json`). JSR stays while Deno consumers exist; `package.json` holds the version,
+  `jsr.json` has none (`publish:jsr` passes `--set-version`).
 
-# Build for NPM
-deno run -A scripts/build-npm.ts
+| Task                        | Command                                        |
+| --------------------------- | ---------------------------------------------- |
+| Install dev tooling         | `pnpm install`                                 |
+| Run tests (Node)            | `pnpm test` / `pnpm run test:watch`            |
+| Run tests (Deno)            | `pnpm run test:deno`                           |
+| Typecheck                   | `pnpm run typecheck`                           |
+| Lint / format               | `pnpm run lint` / `pnpm run format`            |
+| Everything CI runs          | `pnpm run ci`                                  |
+| Build `dist/`               | `pnpm run build`                               |
+| JSR publish dry run         | `pnpm run jsr:check`                           |
+| Release + publish npm & JSR | `pnpm run rp` (patch) / `pnpm run rpm` (minor) |
 
-# Publish
-deno publish && npm publish
-```
+Releasing and publishing are for a human to run.
+
+## Toolchain Conventions
+
+1. **Runtime policy** — Node at the keyboard and in production, npm as the registry. Node LTS
+   is the dev runtime and the CI gate. No `Deno.*` / `Bun.*` calls, no `jsr:` / `npm:`
+   specifiers in source. Nothing is built, tested or documented for Bun.
+2. **Erasable TypeScript** — no `enum`, `namespace`, constructor parameter properties;
+   `import type` for types; explicit `.ts` import extensions (rewritten to `.js` on emit).
+   Node strips types and never checks them: `pnpm run typecheck` is the only type gate.
+3. **Formatting / lint** — Biome (`biome.json`): tabs, 4 wide, 90 columns, double quotes;
+   `pnpm run format` before committing, `pnpm run lint` is the read-only check CI runs. No
+   lint warnings: the deliberate public `any` (an expression's `value`) and the `void` in
+   `RendererMaybe`'s return type carry a `biome-ignore` with the reason.
+   `tests/all.test.ts` suppresses `noExplicitAny` file-wide (it feeds `restore()` malformed
+   dumps), and `tests/**` turns off `noNonNullAssertion`.
+4. **No `engines` field**: the built package runs on any ES2022 runtime. Node 24.12+ is
+   needed only to run the `.ts` source in development, which `.node-version` covers.
+5. **`mcp.ts` is not part of the package.** The Deno-run `@marianmeres/mcp-server` imports
+   it directly, so it keeps that server's `npm:zod` / `jsr:` specifiers. It is outside
+   `tsconfig.json`, not published to npm or JSR, and moves when the server does.
+
+## Testing
+
+- Framework: `node:test` + `node:assert/strict`, on Node via `pnpm test`
+- `pnpm run test:deno` runs the same suite on Deno (`--config jsr.json`), the runtime JSR
+  consumers use; `publish:jsr` runs it before every JSR publish
+- Touching the public API or the publish shape: also `pnpm run build` and
+  `pnpm run jsr:check`
 
 ## Dependencies
 
 - **Runtime**: None (zero dependencies)
-- **Dev/Build**: @marianmeres/npmbuild, @std/assert, @std/fs, @std/path
+- **Dev**: `typescript`, `@biomejs/biome`, `@types/node`
 
 ## File Descriptions
 
-| File                 | Purpose                                                     |
-| -------------------- | ----------------------------------------------------------- |
-| src/mod.ts           | Main entry point, re-exports all public API                 |
-| src/expression.ts    | Expression class, OPERATOR constants, LIST_OPERATORS, types |
-| src/condition.ts     | Condition class for hierarchical structures                 |
-| src/presets.ts       | PostgreSQL render presets and parameterized-query factory   |
-| tests/all.test.ts    | Comprehensive test suite                                    |
-| scripts/build-npm.ts | NPM distribution build script                               |
-| API.md               | Complete API reference documentation                        |
-| README.md            | User-facing documentation                                   |
-| CHANGELOG.md         | Release notes and BC-break documentation                    |
+| File                | Purpose                                                       |
+| ------------------- | ------------------------------------------------------------- |
+| src/mod.ts          | Main entry point, re-exports all public API                   |
+| src/expression.ts   | Expression class, OPERATOR constants, LIST_OPERATORS, types   |
+| src/condition.ts    | Condition class for hierarchical structures                   |
+| src/presets.ts      | PostgreSQL render presets and parameterized-query factory     |
+| tests/all.test.ts   | Comprehensive `node:test` suite                               |
+| package.json        | Manifest of record: version, exports, scripts                 |
+| jsr.json            | JSR config: exports and publish set (no version)              |
+| tsconfig.json       | Typecheck view (src + tests, no emit)                         |
+| tsconfig.build.json | Build: src → dist (ESM + .d.ts), the only code npm gets       |
+| biome.json          | Format + lint                                                 |
+| mcp.ts              | MCP tools for the Deno-run mcp-server (not part of a package) |
+| API.md              | Complete API reference documentation                          |
+| README.md           | User-facing documentation                                     |
+| CHANGELOG.md        | Release notes and BC-break documentation                      |
 
 ## Related
 

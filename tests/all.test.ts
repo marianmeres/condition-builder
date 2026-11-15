@@ -1,4 +1,7 @@
-import { assertEquals, assertThrows } from "@std/assert";
+// biome-ignore-all lint/suspicious/noExplicitAny: restore() is fed malformed dumps on purpose
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
 import { Condition } from "../src/condition.ts";
 import {
 	Expression,
@@ -8,30 +11,30 @@ import {
 } from "../src/expression.ts";
 import { pgParameterized, pgRenderers } from "../src/presets.ts";
 
-Deno.test("expression", () => {
+test("expression", () => {
 	const e = new Expression("foo", OPERATOR.eq, "bar");
-	assertEquals(e.toString(), "foo=bar");
+	assert.deepEqual(e.toString(), "foo=bar");
 
-	assertEquals(e.toJSON(), {
+	assert.deepEqual(e.toJSON(), {
 		key: "foo",
 		operator: "eq",
 		value: "bar",
 	});
 });
 
-Deno.test("expression custom operator", () => {
+test("expression custom operator", () => {
 	const e = new Expression("foo", "==", "bar");
-	assertEquals(e.toString(), "foo==bar");
+	assert.deepEqual(e.toString(), "foo==bar");
 });
 
-Deno.test("condition", () => {
+test("condition", () => {
 	const c = new Condition();
 
 	c.and("a", OPERATOR.eq, "b");
-	assertEquals(c.toString(), "a=b");
+	assert.deepEqual(c.toString(), "a=b");
 
 	c.or("c", OPERATOR.neq, "d");
-	assertEquals(c.toString(), "a=b or c!=d");
+	assert.deepEqual(c.toString(), "a=b or c!=d");
 
 	c.or(
 		new Condition()
@@ -45,15 +48,15 @@ Deno.test("condition", () => {
 	);
 
 	const expected = "a=b or c!=d or (e<f and g=h or (i~*j and k!~*l))";
-	assertEquals(c.toString(), expected);
+	assert.deepEqual(c.toString(), expected);
 
 	// dump & restore
 	const c2 = Condition.restore(c.dump());
-	assertEquals(c.toJSON(), c2.toJSON());
-	assertEquals(c2.toString(), expected);
+	assert.deepEqual(c.toJSON(), c2.toJSON());
+	assert.deepEqual(c2.toString(), expected);
 });
 
-Deno.test("validator and custom renderers", () => {
+test("validator and custom renderers", () => {
 	const c = new Condition({
 		validate: (ctx: ExpressionContext) => {
 			const { key } = ctx;
@@ -67,16 +70,16 @@ Deno.test("validator and custom renderers", () => {
 		renderOperator: (ctx: ExpressionContext) => `:${ctx.operator}:`,
 	});
 	c.and("fOo", OPERATOR.eq, "bar");
-	assertEquals(c.toString(), "foo:eq:BAR");
+	assert.deepEqual(c.toString(), "foo:eq:BAR");
 
 	// this must throw
-	assertThrows(() => c.and("baz", OPERATOR.neq, "bat"));
+	assert.throws(() => c.and("baz", OPERATOR.neq, "bat"));
 });
 
-Deno.test("custom renderExpression renderer", () => {
+test("custom renderExpression renderer", () => {
 	const c = new Condition({
 		renderExpression({ key, operator, value }) {
-			if (key == "1" && ["=", OPERATOR.eq].includes(operator) && value == "1") {
+			if (key === "1" && ["=", OPERATOR.eq].includes(operator) && value === "1") {
 				return "true";
 			}
 			// return undefined;
@@ -84,10 +87,10 @@ Deno.test("custom renderExpression renderer", () => {
 	});
 	c.and("1", OPERATOR.eq, "1").and("foo", "<", "bar");
 
-	assertEquals(c.toString(), "true and foo<bar");
+	assert.deepEqual(c.toString(), "true and foo<bar");
 });
 
-Deno.test("restore with options", () => {
+test("restore with options", () => {
 	const c = new Condition();
 	c.and("a", OPERATOR.eq, "b");
 
@@ -95,24 +98,24 @@ Deno.test("restore with options", () => {
 		if (c.key === "a") throw new TypeError();
 	};
 
-	assertThrows(() => Condition.restore(c.dump(), { validate }));
+	assert.throws(() => Condition.restore(c.dump(), { validate }));
 });
 
-Deno.test("a=b and (c=d or e=f)", () => {
+test("a=b and (c=d or e=f)", () => {
 	const c = new Condition();
 
 	c.and("a", OPERATOR.eq, "b");
 	c.and(new Condition().and("c", OPERATOR.eq, "d").or("e", "=", "f"));
 
 	const expected = "a=b and (c=d or e=f)";
-	assertEquals(c.toString(), expected);
+	assert.deepEqual(c.toString(), expected);
 
 	const c2 = Condition.restore(c.dump());
-	assertEquals(c.toJSON(), c2.toJSON());
-	assertEquals(c2.toString(), expected);
+	assert.deepEqual(c.toJSON(), c2.toJSON());
+	assert.deepEqual(c2.toString(), expected);
 });
 
-Deno.test("(a=b) and (c=d)", () => {
+test("(a=b) and (c=d)", () => {
 	const c = new Condition();
 
 	c.and(new Condition().and("a", OPERATOR.eq, "b")).and(
@@ -120,29 +123,27 @@ Deno.test("(a=b) and (c=d)", () => {
 	);
 
 	const expected = "(a=b) and (c=d)";
-	assertEquals(c.toString(), expected);
+	assert.deepEqual(c.toString(), expected);
 
 	const c2 = Condition.restore(c.dump());
-	assertEquals(c.toJSON(), c2.toJSON());
-	assertEquals(c2.toString(), expected);
+	assert.deepEqual(c.toJSON(), c2.toJSON());
+	assert.deepEqual(c2.toString(), expected);
 });
 
-Deno.test("a=b or c=d or e=f", () => {
+test("a=b or c=d or e=f", () => {
 	const c = new Condition();
 
-	c.or("a", OPERATOR.eq, "b")
-		.or("c", OPERATOR.eq, "d")
-		.or("e", OPERATOR.eq, "f");
+	c.or("a", OPERATOR.eq, "b").or("c", OPERATOR.eq, "d").or("e", OPERATOR.eq, "f");
 
 	const expected = "a=b or c=d or e=f";
-	assertEquals(c.toString(), expected);
+	assert.deepEqual(c.toString(), expected);
 
 	const c2 = Condition.restore(c.dump());
-	assertEquals(c.toJSON(), c2.toJSON());
-	assertEquals(c2.toString(), expected);
+	assert.deepEqual(c.toJSON(), c2.toJSON());
+	assert.deepEqual(c2.toString(), expected);
 });
 
-Deno.test("precedence: mixed and/or auto-parenthesizes", () => {
+test("precedence: mixed and/or auto-parenthesizes", () => {
 	// API calls are left-associative:
 	// (((a=b) and c=d) or e=f) and g=h
 	// → render must parenthesize the OR subgroup because the trailing AND
@@ -155,61 +156,59 @@ Deno.test("precedence: mixed and/or auto-parenthesizes", () => {
 		.and("g", OPERATOR.eq, "h");
 
 	const expected = "(a=b and c=d or e=f) and g=h";
-	assertEquals(c.toString(), expected);
+	assert.deepEqual(c.toString(), expected);
 
 	const c2 = Condition.restore(c.dump());
-	assertEquals(c.toJSON(), c2.toJSON());
-	assertEquals(c2.toString(), expected);
+	assert.deepEqual(c.toJSON(), c2.toJSON());
+	assert.deepEqual(c2.toString(), expected);
 });
 
-Deno.test("precedence: OR followed by AND wraps the OR group", () => {
+test("precedence: OR followed by AND wraps the OR group", () => {
 	const c = new Condition()
 		.and("a", OPERATOR.eq, "1")
 		.or("b", OPERATOR.eq, "2")
 		.and("c", OPERATOR.eq, "3");
-	assertEquals(c.toString(), "(a=1 or b=2) and c=3");
+	assert.deepEqual(c.toString(), "(a=1 or b=2) and c=3");
 });
 
-Deno.test("empty is ignored in string output", () => {
+test("empty is ignored in string output", () => {
 	const c = new Condition();
 
 	c.and(new Condition().and(new Condition()).and(new Condition()));
 
-	assertEquals(c.toString(), "");
+	assert.deepEqual(c.toString(), "");
 });
 
-Deno.test("isEmpty", () => {
-	assertEquals(new Condition().isEmpty(), true);
+test("isEmpty", () => {
+	assert.deepEqual(new Condition().isEmpty(), true);
 
 	const nested = new Condition().and(new Condition()).and(new Condition());
-	assertEquals(nested.isEmpty(), true);
+	assert.deepEqual(nested.isEmpty(), true);
 
 	const withExpr = new Condition().and("a", OPERATOR.eq, "b");
-	assertEquals(withExpr.isEmpty(), false);
+	assert.deepEqual(withExpr.isEmpty(), false);
 
 	const deepWithExpr = new Condition().and(
 		new Condition().and(new Condition().and("x", OPERATOR.eq, "y")),
 	);
-	assertEquals(deepWithExpr.isEmpty(), false);
+	assert.deepEqual(deepWithExpr.isEmpty(), false);
 });
 
-Deno.test("not", () => {
+test("not", () => {
 	const c = new Condition();
 
 	c.and("a", OPERATOR.eq, "b")
 		.andNot("c", OPERATOR.eq, "d")
-		.orNot(
-			new Condition().and("e", OPERATOR.eq, "f").andNot("g", OPERATOR.eq, "h"),
-		);
+		.orNot(new Condition().and("e", OPERATOR.eq, "f").andNot("g", OPERATOR.eq, "h"));
 
-	assertEquals(c.toString(), "a=b and not c=d or not (e=f and not g=h)");
+	assert.deepEqual(c.toString(), "a=b and not c=d or not (e=f and not g=h)");
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Regression tests for the 1.10 audit fixes.
 // ─────────────────────────────────────────────────────────────────────────────
 
-Deno.test("sub-condition options are not clobbered when attached", () => {
+test("sub-condition options are not clobbered when attached", () => {
 	const subCalls: string[] = [];
 	const mainCalls: string[] = [];
 
@@ -226,59 +225,59 @@ Deno.test("sub-condition options are not clobbered when attached", () => {
 	// After attaching, sub.options must be untouched.
 	sub.and("z", OPERATOR.eq, "3");
 
-	assertEquals(subCalls, ["x", "z"]);
-	assertEquals(mainCalls, ["y"]);
+	assert.deepEqual(subCalls, ["x", "z"]);
+	assert.deepEqual(mainCalls, ["y"]);
 });
 
-Deno.test("explicit undefined in toString options does not erase instance renderers", () => {
+test("explicit undefined in toString options does not erase instance renderers", () => {
 	const c = new Condition({
 		renderValue: ({ value }) => `'${value}'`,
 	});
 	c.and("a", OPERATOR.eq, "b");
 
-	assertEquals(c.toString(), "a='b'");
+	assert.deepEqual(c.toString(), "a='b'");
 	// explicit `undefined` must NOT clobber the configured renderer
-	assertEquals(c.toString({ renderValue: undefined }), "a='b'");
+	assert.deepEqual(c.toString({ renderValue: undefined }), "a='b'");
 });
 
-Deno.test("renderExpression returning an empty string is honored", () => {
+test("renderExpression returning an empty string is honored", () => {
 	const c = new Condition({
 		renderExpression: () => "",
 	});
 	c.and("a", OPERATOR.eq, "b");
-	assertEquals(c.toString(), "");
+	assert.deepEqual(c.toString(), "");
 });
 
-Deno.test("renderExpression returning false/null/undefined falls back", () => {
+test("renderExpression returning false/null/undefined falls back", () => {
 	const c = new Condition({
 		renderExpression: ({ key }) => (key === "skip" ? false : undefined),
 	});
 	c.and("foo", OPERATOR.eq, "bar").and("skip", OPERATOR.eq, "x");
-	assertEquals(c.toString(), "foo=bar and skip=x");
+	assert.deepEqual(c.toString(), "foo=bar and skip=x");
 });
 
-Deno.test("array values render as parenthesized list for in/nin", () => {
+test("array values render as parenthesized list for in/nin", () => {
 	const c = new Condition()
 		.and("id", OPERATOR.in, [1, 2, 3])
 		.andNot("tag", OPERATOR.nin, ["a", "b"]);
-	assertEquals(c.toString(), "id in (1,2,3) and not tag not in (a,b)");
+	assert.deepEqual(c.toString(), "id in (1,2,3) and not tag not in (a,b)");
 });
 
-Deno.test("array list-operator values pass each element through renderValue", () => {
+test("array list-operator values pass each element through renderValue", () => {
 	const c = new Condition({
 		renderValue: ({ value }) => `'${value}'`,
 	});
 	c.and("id", OPERATOR.in, [1, 2, 3]);
-	assertEquals(c.toString(), "id in ('1','2','3')");
+	assert.deepEqual(c.toString(), "id in ('1','2','3')");
 });
 
-Deno.test("non-list operators still render arrays as a single rendered value", () => {
+test("non-list operators still render arrays as a single rendered value", () => {
 	// Regression guard: we only special-case `in`/`nin`, not every operator.
 	const c = new Condition().and("x", OPERATOR.eq, [1, 2]);
-	assertEquals(c.toString(), "x=1,2");
+	assert.deepEqual(c.toString(), "x=1,2");
 });
 
-Deno.test("deeply nested dump/restore round-trip", () => {
+test("deeply nested dump/restore round-trip", () => {
 	const c = new Condition()
 		.and("a", OPERATOR.eq, "1")
 		.or(
@@ -293,43 +292,43 @@ Deno.test("deeply nested dump/restore round-trip", () => {
 
 	const expected = c.toString();
 	const restored = Condition.restore(c.dump());
-	assertEquals(restored.toJSON(), c.toJSON());
-	assertEquals(restored.toString(), expected);
+	assert.deepEqual(restored.toJSON(), c.toJSON());
+	assert.deepEqual(restored.toString(), expected);
 });
 
-Deno.test("pg preset renders safely-escaped SQL", () => {
+test("pg preset renders safely-escaped SQL", () => {
 	const c = new Condition()
 		.and('fo"o', OPERATOR.eq, "ba'r")
 		.and("id", OPERATOR.in, [1, 2, 3])
 		.or("active", OPERATOR.is, null);
 
-	assertEquals(
+	assert.deepEqual(
 		c.toString(pgRenderers),
 		`"fo""o"='ba''r' and "id" in (1,2,3) or "active" is null`,
 	);
 });
 
-Deno.test("pgParameterized collects params and emits $n placeholders", () => {
+test("pgParameterized collects params and emits $n placeholders", () => {
 	const { options, params } = pgParameterized();
 	const c = new Condition()
 		.and("id", OPERATOR.in, [1, 2, 3])
 		.and("name", OPERATOR.eq, "'; drop table users; --");
 
 	const sql = c.toString(options);
-	assertEquals(sql, `"id" in ($1,$2,$3) and "name"=$4`);
-	assertEquals(params, [1, 2, 3, "'; drop table users; --"]);
+	assert.deepEqual(sql, `"id" in ($1,$2,$3) and "name"=$4`);
+	assert.deepEqual(params, [1, 2, 3, "'; drop table users; --"]);
 });
 
-Deno.test("pgParameterized respects custom startIndex", () => {
+test("pgParameterized respects custom startIndex", () => {
 	const { options, params } = pgParameterized(10);
 	const c = new Condition().and("a", OPERATOR.eq, "x").or("b", OPERATOR.eq, "y");
-	assertEquals(c.toString(options), `"a"=$10 or "b"=$11`);
-	assertEquals(params, ["x", "y"]);
+	assert.deepEqual(c.toString(options), `"a"=$10 or "b"=$11`);
+	assert.deepEqual(params, ["x", "y"]);
 });
 
 // --- restore() input validation (silent-corruption hardening) ------------
 
-Deno.test("restore throws on array-wrapped expression (README-bug shape)", () => {
+test("restore throws on array-wrapped expression (README-bug shape)", () => {
 	// the shape once shown (incorrectly) in condition-parser's README — used
 	// to restore "successfully" and render `undefinedundefinedundefined`s
 	const dump = [
@@ -351,58 +350,62 @@ Deno.test("restore throws on array-wrapped expression (README-bug shape)", () =>
 			operator: "and",
 		},
 	];
-	assertThrows(
-		() => Condition.restore(dump as any),
-		TypeError,
-		"Invalid 'expression'",
-	);
+	assert.throws(() => Condition.restore(dump as any), {
+		name: "TypeError",
+		message: /Invalid 'expression'/,
+	});
 	// same via JSON string input
-	assertThrows(
-		() => Condition.restore(JSON.stringify(dump)),
-		TypeError,
-		"Invalid 'expression'",
-	);
+	assert.throws(() => Condition.restore(JSON.stringify(dump)), {
+		name: "TypeError",
+		message: /Invalid 'expression'/,
+	});
 });
 
-Deno.test("restore throws on non-object expression", () => {
+test("restore throws on non-object expression", () => {
 	for (const expression of ["a:b", 123, true]) {
-		assertThrows(
-			() => Condition.restore([{ operator: "and", expression }] as any),
-			TypeError,
-			"Invalid 'expression'",
-		);
+		assert.throws(() => Condition.restore([{ operator: "and", expression }] as any), {
+			name: "TypeError",
+			message: /Invalid 'expression'/,
+		});
 	}
 });
 
-Deno.test("restore throws on expression with missing or non-string key", () => {
+test("restore throws on expression with missing or non-string key", () => {
 	// missing (or typo-ed) `key`
-	assertThrows(
+	assert.throws(
 		() =>
 			Condition.restore([
 				{ operator: "and", expression: { operator: "eq", value: "b" } },
 			] as any),
-		TypeError,
-		"Invalid 'expression'",
+		{ name: "TypeError", message: /Invalid 'expression'/ },
 	);
 	// non-string `key`
-	assertThrows(
+	assert.throws(
 		() =>
 			Condition.restore([
 				{ operator: "and", expression: { key: 123, operator: "eq", value: "b" } },
 			] as any),
-		TypeError,
-		"Invalid 'expression'",
+		{ name: "TypeError", message: /Invalid 'expression'/ },
 	);
 });
 
-Deno.test("restore throws on non-array dump", () => {
-	assertThrows(() => Condition.restore("{}"), TypeError, "Invalid dump");
-	assertThrows(() => Condition.restore({} as any), TypeError, "Invalid dump");
-	assertThrows(() => Condition.restore("null"), TypeError, "Invalid dump");
+test("restore throws on non-array dump", () => {
+	assert.throws(() => Condition.restore("{}"), {
+		name: "TypeError",
+		message: /Invalid dump/,
+	});
+	assert.throws(() => Condition.restore({} as any), {
+		name: "TypeError",
+		message: /Invalid dump/,
+	});
+	assert.throws(() => Condition.restore("null"), {
+		name: "TypeError",
+		message: /Invalid dump/,
+	});
 });
 
-Deno.test("restore throws on invalid join operator (where used)", () => {
-	assertThrows(
+test("restore throws on invalid join operator (where used)", () => {
+	assert.throws(
 		() =>
 			Condition.restore([
 				{
@@ -410,29 +413,28 @@ Deno.test("restore throws on invalid join operator (where used)", () => {
 					expression: { key: "a", operator: "eq", value: "b" },
 				},
 			] as any),
-		TypeError,
-		'Invalid join operator "xor"',
+		{ name: "TypeError", message: /Invalid join operator "xor"/ },
 	);
 });
 
-Deno.test("restore tolerates invalid operator on the LAST entry (unused placeholder)", () => {
+test("restore tolerates invalid operator on the LAST entry (unused placeholder)", () => {
 	// content[i].operator joins entry i to i+1 — the last one is a placeholder
 	// and unused at replay/render time, so it must NOT be validated (BC)
 	const c = Condition.restore([
 		{ operator: "or", expression: { key: "a", operator: "eq", value: "b" } },
 		{ operator: "whatever", expression: { key: "c", operator: "eq", value: "d" } },
 	] as any);
-	assertEquals(c.toString(), "a=b or c=d");
+	assert.deepEqual(c.toString(), "a=b or c=d");
 });
 
-Deno.test("restore keeps valueless/custom-operator expressions working (BC)", () => {
+test("restore keeps valueless/custom-operator expressions working (BC)", () => {
 	// `value: undefined` is dropped by JSON serialization, and custom (unary)
 	// operators are supported — both must keep round-tripping
 	const c = Condition.restore([
 		{ operator: "and", expression: { key: "deleted_at", operator: "isnull" } },
 	] as any);
 	// note: toJSON() JSON-round-trips, so undefined members are dropped
-	assertEquals(c.toJSON(), [
+	assert.deepEqual(c.toJSON(), [
 		{
 			operator: "and",
 			expression: { key: "deleted_at", operator: "isnull" },
@@ -440,18 +442,17 @@ Deno.test("restore keeps valueless/custom-operator expressions working (BC)", ()
 	] as any);
 });
 
-Deno.test("restore throws on invalid nested condition shape", () => {
-	assertThrows(
+test("restore throws on invalid nested condition shape", () => {
+	assert.throws(
 		() =>
 			Condition.restore([
 				{ operator: "and", condition: { not: "an array" } },
 			] as any),
-		TypeError,
-		"Invalid dump",
+		{ name: "TypeError", message: /Invalid dump/ },
 	);
 });
 
-Deno.test("restore accepts any key-value-shaped expression with a string key (BC)", () => {
+test("restore accepts any key-value-shaped expression with a string key (BC)", () => {
 	// destructuring only needs `key`/`operator`/`value` members — e.g. a
 	// function object carrying them worked correctly before the validation
 	// hardening (reachable via condition-parser transform/preAddHook), and
@@ -461,15 +462,15 @@ Deno.test("restore accepts any key-value-shaped expression with a string key (BC
 	f.operator = "eq";
 	f.value = "b";
 	const c = Condition.restore([{ operator: "and", expression: f }] as any);
-	assertEquals(c.toString(), "a=b");
+	assert.deepEqual(c.toString(), "a=b");
 });
 
-Deno.test("restore throws on join operator colliding with a method name", () => {
+test("restore throws on join operator colliding with a method name", () => {
 	// "toString"/"toJSON"/"dump"/"isEmpty"/... are callable Condition members —
 	// the old code silently swallowed such entries (cond["toString"](...) is a
 	// real call), potentially dropping VALID entries too; now they throw
 	for (const operator of ["toString", "toJSON", "dump", "isEmpty", "hasOwnProperty"]) {
-		assertThrows(
+		assert.throws(
 			() =>
 				Condition.restore([
 					{ operator, expression: { key: "a", operator: "eq", value: "b" } },
@@ -478,46 +479,44 @@ Deno.test("restore throws on join operator colliding with a method name", () => 
 						expression: { key: "c", operator: "eq", value: "d" },
 					},
 				] as any),
-			TypeError,
-			`Invalid join operator "${operator}"`,
+			{
+				name: "TypeError",
+				message: new RegExp(`Invalid join operator "${operator}"`),
+			},
 		);
 	}
 });
 
-Deno.test("restore throws on entries()-iterable non-array dumps", () => {
+test("restore throws on entries()-iterable non-array dumps", () => {
 	// Map/TypedArray/duck-typed `.entries()` used to silently produce an EMPTY
 	// condition (renders "" — an empty WHERE matches everything!); now they throw
 	for (const dump of [new Map(), new Int8Array(0), { entries: () => [].values() }]) {
-		assertThrows(
-			() => Condition.restore(dump as any),
-			TypeError,
-			"Invalid dump",
-		);
+		assert.throws(() => Condition.restore(dump as any), {
+			name: "TypeError",
+			message: /Invalid dump/,
+		});
 	}
 });
 
 // --- leading andNot/orNot + skipped empty sub-conditions (issue #1) ------
 
-Deno.test("leading andNot/orNot renders the negation", () => {
+test("leading andNot/orNot renders the negation", () => {
 	// expression
-	assertEquals(
+	assert.deepEqual(
 		new Condition().andNot("deleted", OPERATOR.eq, true).toString(),
 		"not deleted=true",
 	);
-	assertEquals(
+	assert.deepEqual(
 		new Condition().orNot("deleted", OPERATOR.eq, true).toString(),
 		"not deleted=true",
 	);
 	// followed by more terms (`not` binds tighter than and/or: no parens needed)
-	assertEquals(
-		new Condition()
-			.orNot("a", OPERATOR.eq, 1)
-			.and("b", OPERATOR.eq, 2)
-			.toString(),
+	assert.deepEqual(
+		new Condition().orNot("a", OPERATOR.eq, 1).and("b", OPERATOR.eq, 2).toString(),
 		"not a=1 and b=2",
 	);
 	// sub-condition
-	assertEquals(
+	assert.deepEqual(
 		new Condition()
 			.andNot(new Condition().and("a", OPERATOR.eq, 1).or("b", OPERATOR.eq, 2))
 			.and("c", OPERATOR.eq, 3)
@@ -525,7 +524,7 @@ Deno.test("leading andNot/orNot renders the negation", () => {
 		"not (a=1 or b=2) and c=3",
 	);
 	// nested
-	assertEquals(
+	assert.deepEqual(
 		new Condition()
 			.and("owner", OPERATOR.eq, 1)
 			.and(new Condition().andNot("deleted", OPERATOR.eq, true))
@@ -533,28 +532,28 @@ Deno.test("leading andNot/orNot renders the negation", () => {
 		"owner=1 and (not deleted=true)",
 	);
 	// a plain leading and/or still renders nothing in front
-	assertEquals(new Condition().or("a", OPERATOR.eq, 1).toString(), "a=1");
+	assert.deepEqual(new Condition().or("a", OPERATOR.eq, 1).toString(), "a=1");
 });
 
-Deno.test("leading negation keeps the left-associative precedence", () => {
+test("leading negation keeps the left-associative precedence", () => {
 	// ((not a or b) and c)
 	const c = new Condition()
 		.orNot("a", OPERATOR.eq, 1)
 		.or("b", OPERATOR.eq, 2)
 		.and("c", OPERATOR.eq, 3);
-	assertEquals(c.toString(), "(not a=1 or b=2) and c=3");
+	assert.deepEqual(c.toString(), "(not a=1 or b=2) and c=3");
 });
 
-Deno.test("leading negation goes through render options", () => {
+test("leading negation goes through render options", () => {
 	const { options, params } = pgParameterized();
 	const c = new Condition()
 		.andNot("deleted", OPERATOR.eq, true)
 		.and("id", OPERATOR.in, [1, 2]);
-	assertEquals(c.toString(options), `not "deleted"=$1 and "id" in ($2,$3)`);
-	assertEquals(params, [true, 1, 2]);
+	assert.deepEqual(c.toString(options), `not "deleted"=$1 and "id" in ($2,$3)`);
+	assert.deepEqual(params, [true, 1, 2]);
 });
 
-Deno.test("leading negation survives dump/restore", () => {
+test("leading negation survives dump/restore", () => {
 	const cases = [
 		// single entry
 		new Condition().andNot("a", OPERATOR.eq, 1),
@@ -572,21 +571,18 @@ Deno.test("leading negation survives dump/restore", () => {
 	];
 	for (const c of cases) {
 		const restored = Condition.restore(c.dump());
-		assertEquals(restored.toJSON(), c.toJSON());
-		assertEquals(restored.toString(), c.toString());
+		assert.deepEqual(restored.toJSON(), c.toJSON());
+		assert.deepEqual(restored.toString(), c.toString());
 		// object-form dump too
-		assertEquals(Condition.restore(c.toJSON()).toString(), c.toString());
+		assert.deepEqual(Condition.restore(c.toJSON()).toString(), c.toString());
 	}
-	assertEquals(cases[2].toString(), "not a=1 and b=2");
-	assertEquals(cases[5].toString(), "a=1 or (not b=2 and c=3)");
+	assert.deepEqual(cases[2]!.toString(), "not a=1 and b=2");
+	assert.deepEqual(cases[5]!.toString(), "a=1 or (not b=2 and c=3)");
 });
 
-Deno.test("only a negated first entry carries `not` in the dump", () => {
-	assertEquals(
-		new Condition()
-			.andNot("a", OPERATOR.eq, 1)
-			.andNot("b", OPERATOR.eq, 2)
-			.toJSON(),
+test("only a negated first entry carries `not` in the dump", () => {
+	assert.deepEqual(
+		new Condition().andNot("a", OPERATOR.eq, 1).andNot("b", OPERATOR.eq, 2).toJSON(),
 		[
 			{
 				operator: "andNot",
@@ -597,14 +593,14 @@ Deno.test("only a negated first entry carries `not` in the dump", () => {
 		],
 	);
 	// not negated: the dump is what it always was
-	assertEquals(
+	assert.deepEqual(
 		new Condition().and("a", OPERATOR.eq, 1).andNot("b", OPERATOR.eq, 2).dump(),
 		'[{"operator":"andNot","expression":{"key":"a","operator":"eq","value":1}},' +
 			'{"operator":"andNot","expression":{"key":"b","operator":"eq","value":2}}]',
 	);
 });
 
-Deno.test("restore never reads the first entry's operator as a negation (BC)", () => {
+test("restore never reads the first entry's operator as a negation (BC)", () => {
 	// A first entry's `operator` is the join to the NEXT entry, or (single
 	// entry) an unused placeholder. condition-parser writes the outer join
 	// there for a group: "a:b and not (c:d)" parses to exactly this dump.
@@ -625,22 +621,22 @@ Deno.test("restore never reads the first entry's operator as a negation (BC)", (
 	];
 	const c = Condition.restore(parsed as any);
 	// NOT "not a=b and not (not c=d)"
-	assertEquals(c.toString(), "a=b and not (c=d)");
-	assertEquals(c.toJSON(), parsed as any);
+	assert.deepEqual(c.toString(), "a=b and not (c=d)");
+	assert.deepEqual(c.toJSON(), parsed as any);
 
 	// same for a dump written before the `not` flag existed
 	const legacy =
 		'[{"operator":"orNot","expression":{"key":"a","operator":"eq","value":1}}]';
-	assertEquals(Condition.restore(legacy).toString(), "a=1");
-	assertEquals(Condition.restore(legacy).dump(), legacy);
+	assert.deepEqual(Condition.restore(legacy).toString(), "a=1");
+	assert.deepEqual(Condition.restore(legacy).dump(), legacy);
 });
 
-Deno.test("restore validates the `not` flag", () => {
+test("restore validates the `not` flag", () => {
 	const a = { key: "a", operator: "eq", value: 1 };
 	const b = { key: "b", operator: "eq", value: 2 };
 
 	// first entry: honored
-	assertEquals(
+	assert.deepEqual(
 		Condition.restore([
 			{ operator: "or", expression: a, not: true },
 			{ operator: "or", expression: b },
@@ -649,7 +645,7 @@ Deno.test("restore validates the `not` flag", () => {
 	);
 	// falsy flags are "not negated", wherever they are
 	for (const not of [false, null, undefined]) {
-		assertEquals(
+		assert.deepEqual(
 			Condition.restore([
 				{ operator: "and", expression: a, not },
 				{ operator: "and", expression: b, not },
@@ -659,24 +655,22 @@ Deno.test("restore validates the `not` flag", () => {
 	}
 	// non-boolean
 	for (const not of ["true", 1, {}]) {
-		assertThrows(
+		assert.throws(
 			() => Condition.restore([{ operator: "and", expression: a, not }] as any),
-			TypeError,
-			"Invalid 'not'",
+			{ name: "TypeError", message: /Invalid 'not'/ },
 		);
 	}
 	// anywhere but first: silently ignoring it would render the opposite filter
-	assertThrows(
+	assert.throws(
 		() =>
 			Condition.restore([
 				{ operator: "and", expression: a },
 				{ operator: "and", expression: b, not: true },
 			]),
-		TypeError,
-		"only the first entry",
+		{ name: "TypeError", message: /only the first entry/ },
 	);
 	// nested levels have a first entry of their own
-	assertEquals(
+	assert.deepEqual(
 		Condition.restore([
 			{ operator: "and", expression: a },
 			{
@@ -688,9 +682,9 @@ Deno.test("restore validates the `not` flag", () => {
 	);
 });
 
-Deno.test("a skipped empty sub-condition takes its own join operator with it", () => {
+test("a skipped empty sub-condition takes its own join operator with it", () => {
 	// the next term keeps the operator IT was added with
-	assertEquals(
+	assert.deepEqual(
 		new Condition()
 			.and("a", OPERATOR.eq, 1)
 			.or(new Condition())
@@ -699,7 +693,7 @@ Deno.test("a skipped empty sub-condition takes its own join operator with it", (
 		"a=1 and b=2",
 	);
 	// ...in particular, it does not inherit a negation meant for the empty one
-	assertEquals(
+	assert.deepEqual(
 		new Condition()
 			.and("a", OPERATOR.eq, 1)
 			.andNot(new Condition())
@@ -708,7 +702,7 @@ Deno.test("a skipped empty sub-condition takes its own join operator with it", (
 		"a=1 or c=3",
 	);
 	// several in a row, incl. nested-empty
-	assertEquals(
+	assert.deepEqual(
 		new Condition()
 			.and("a", OPERATOR.eq, 1)
 			.orNot(new Condition())
@@ -718,7 +712,7 @@ Deno.test("a skipped empty sub-condition takes its own join operator with it", (
 		"a=1 and not b=2",
 	);
 	// precedence is computed from the surviving terms' own operators
-	assertEquals(
+	assert.deepEqual(
 		new Condition()
 			.and("a", OPERATOR.eq, 1)
 			.and(new Condition())
@@ -730,23 +724,23 @@ Deno.test("a skipped empty sub-condition takes its own join operator with it", (
 	);
 });
 
-Deno.test("empty sub-conditions in front: the first surviving term keeps its negation", () => {
+test("empty sub-conditions in front: the first surviving term keeps its negation", () => {
 	// skipped leading entry + negated term
 	const c = new Condition().and(new Condition()).orNot("b", OPERATOR.eq, 1);
-	assertEquals(c.toString(), "not b=1");
-	assertEquals(Condition.restore(c.dump()).toString(), "not b=1");
+	assert.deepEqual(c.toString(), "not b=1");
+	assert.deepEqual(Condition.restore(c.dump()).toString(), "not b=1");
 
 	// a negated leading EMPTY sub-condition is skipped, negation included
 	const c2 = new Condition()
 		.andNot(new Condition())
 		.and("b", OPERATOR.eq, 1)
 		.or("c", OPERATOR.eq, 2);
-	assertEquals(c2.toString(), "b=1 or c=2");
-	assertEquals(Condition.restore(c2.dump()).toString(), "b=1 or c=2");
-	assertEquals(Condition.restore(c2.dump()).toJSON(), c2.toJSON());
+	assert.deepEqual(c2.toString(), "b=1 or c=2");
+	assert.deepEqual(Condition.restore(c2.dump()).toString(), "b=1 or c=2");
+	assert.deepEqual(Condition.restore(c2.dump()).toJSON(), c2.toJSON());
 });
 
-Deno.test("a rejected add leaves the condition untouched", () => {
+test("a rejected add leaves the condition untouched", () => {
 	const c = new Condition({
 		validate: ({ key }) => {
 			if (key === "bad") throw new TypeError("nope");
@@ -754,12 +748,18 @@ Deno.test("a rejected add leaves the condition untouched", () => {
 	});
 	c.and("a", OPERATOR.eq, 1);
 	const before = c.dump();
-	assertThrows(() => c.orNot("bad", OPERATOR.eq, 2), TypeError, "nope");
-	assertEquals(c.dump(), before);
+	assert.throws(() => c.orNot("bad", OPERATOR.eq, 2), {
+		name: "TypeError",
+		message: /nope/,
+	});
+	assert.deepEqual(c.dump(), before);
 
 	// ...also when it would have been the first (negated) entry
 	const c2 = new Condition(c.options);
-	assertThrows(() => c2.andNot("bad", OPERATOR.eq, 2), TypeError, "nope");
+	assert.throws(() => c2.andNot("bad", OPERATOR.eq, 2), {
+		name: "TypeError",
+		message: /nope/,
+	});
 	c2.and("a", OPERATOR.eq, 1);
-	assertEquals(c2.toString(), "a=1");
+	assert.deepEqual(c2.toString(), "a=1");
 });

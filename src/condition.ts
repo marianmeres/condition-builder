@@ -81,14 +81,14 @@ function mergeRenderOptions(
 	base: Partial<ExpressionRenderersOptions> | undefined,
 	overrides: Partial<ExpressionRenderersOptions> | undefined,
 ): Partial<ExpressionRenderersOptions> {
-	const out: any = { ...(base ?? {}) };
+	const out: Record<string, unknown> = { ...(base ?? {}) };
 	if (overrides) {
 		for (const k of Object.keys(overrides) as (keyof ExpressionRenderersOptions)[]) {
-			const v = (overrides as any)[k];
+			const v = overrides[k];
 			if (v !== undefined) out[k] = v;
 		}
 	}
-	return out;
+	return out as Partial<ExpressionRenderersOptions>;
 }
 
 /** Precedence level of a join operator. AND binds tighter than OR. */
@@ -102,18 +102,16 @@ function isNegated(op: ConditionJoinOperator): boolean {
 }
 
 /** Valid join operators (the values `restore` accepts where it replays one). */
-const JOIN_OPERATORS: ReadonlySet<string> = new Set([
-	"and",
-	"or",
-	"andNot",
-	"orNot",
-]);
+const JOIN_OPERATORS: ReadonlySet<string> = new Set(["and", "or", "andNot", "orNot"]);
 
 /** High level class to represent `Expression`s as logical structure. */
 export class Condition {
+	options: ExpressionOptions;
 	#content: ConditionContent = [];
 
-	constructor(public options: ExpressionOptions = {}) {}
+	constructor(options: ExpressionOptions = {}) {
+		this.options = options;
+	}
 
 	/**
 	 * Appends an expression or a sub-condition, joined with `join`.
@@ -131,7 +129,7 @@ export class Condition {
 		join: ConditionJoinOperator,
 		keyOrCond: string | Condition,
 		operator?: ExpressionOperator,
-		value?: any,
+		value?: unknown,
 		leadingNot: boolean = isNegated(join),
 	): Condition {
 		// Build the entry before touching `#content`: `new Expression` runs the
@@ -140,13 +138,20 @@ export class Condition {
 		// Do NOT mutate a sub-condition's `options`. Each node keeps its own
 		// options (and therefore its own validator); render-time options
 		// propagate down from ancestors via `toString()`.
-		const entry: ConditionContent[number] = keyOrCond instanceof Condition
-			? { condition: keyOrCond, operator: join, expression: undefined }
-			: {
-				condition: undefined,
-				operator: join,
-				expression: new Expression(keyOrCond, operator!, value, this.options),
-			};
+		const entry: ConditionContent[number] =
+			keyOrCond instanceof Condition
+				? { condition: keyOrCond, operator: join, expression: undefined }
+				: {
+						condition: undefined,
+						operator: join,
+						// the public overloads require an operator whenever a key is given
+						expression: new Expression(
+							keyOrCond,
+							operator as ExpressionOperator,
+							value,
+							this.options,
+						),
+					};
 
 		const previous = this.#content.at(-1);
 		if (previous) previous.operator = join;
@@ -157,6 +162,7 @@ export class Condition {
 	}
 
 	/** Adds data as a new `Expression` as an _and_ logical block. */
+	// biome-ignore lint/suspicious/noExplicitAny: a value is whatever the caller compares against (see `ExpressionContext.value`)
 	and(key: string, operator: ExpressionOperator, value: any): Condition;
 
 	/** Adds `Condition` as an _and_ logical block. */
@@ -166,7 +172,7 @@ export class Condition {
 	and(
 		keyOrCond: string | Condition,
 		operator?: ExpressionOperator,
-		value?: any,
+		value?: unknown,
 	): Condition {
 		return this.#add("and", keyOrCond, operator, value);
 	}
@@ -175,6 +181,7 @@ export class Condition {
 	 * Adds data as a new `Expression` as an _and not_ logical block. As the
 	 * first block (nothing to join to) it renders as a plain `not ...`.
 	 */
+	// biome-ignore lint/suspicious/noExplicitAny: a value is whatever the caller compares against (see `ExpressionContext.value`)
 	andNot(key: string, operator: ExpressionOperator, value: any): Condition;
 
 	/**
@@ -187,12 +194,13 @@ export class Condition {
 	andNot(
 		keyOrCond: string | Condition,
 		operator?: ExpressionOperator,
-		value?: any,
+		value?: unknown,
 	): Condition {
 		return this.#add("andNot", keyOrCond, operator, value);
 	}
 
 	/** Adds data as a new `Expression` as an _or_ logical block. */
+	// biome-ignore lint/suspicious/noExplicitAny: a value is whatever the caller compares against (see `ExpressionContext.value`)
 	or(key: string, operator: ExpressionOperator, value: any): Condition;
 
 	/** Adds `Condition` as an _or_ logical block. */
@@ -202,7 +210,7 @@ export class Condition {
 	or(
 		keyOrCond: string | Condition,
 		operator?: ExpressionOperator,
-		value?: any,
+		value?: unknown,
 	): Condition {
 		return this.#add("or", keyOrCond, operator, value);
 	}
@@ -211,6 +219,7 @@ export class Condition {
 	 * Adds data as a new `Expression` as an _or not_ logical block. As the
 	 * first block (nothing to join to) it renders as a plain `not ...`.
 	 */
+	// biome-ignore lint/suspicious/noExplicitAny: a value is whatever the caller compares against (see `ExpressionContext.value`)
 	orNot(key: string, operator: ExpressionOperator, value: any): Condition;
 
 	/**
@@ -223,7 +232,7 @@ export class Condition {
 	orNot(
 		keyOrCond: string | Condition,
 		operator?: ExpressionOperator,
-		value?: any,
+		value?: unknown,
 	): Condition {
 		return this.#add("orNot", keyOrCond, operator, value);
 	}
@@ -325,7 +334,8 @@ export class Condition {
 			// operator, which only reproduces the stored placeholder: that
 			// operator is the join to the NEXT entry and says nothing about
 			// whether the first entry is negated (see `not` below).
-			const method: ConditionJoinOperator = content[Math.max(i - 1, 0)].operator;
+			// (Any entry before this one passed the checks above, so it exists.)
+			const method: ConditionJoinOperator = (content[i - 1] ?? expOrCond).operator;
 
 			if (!JOIN_OPERATORS.has(method)) {
 				throw new TypeError(
@@ -355,17 +365,15 @@ export class Condition {
 				);
 				cond.#add(method, restored, undefined, undefined, not === true);
 			} else {
-				const expression = expOrCond?.expression!;
+				// the check at the top of the loop: no `condition` means an `expression`
+				const expression = expOrCond.expression;
 				// Guard against silently-corrupting shapes (e.g. `expression`
 				// wrapped in an array, or a missing/typo-ed `key`) — destructuring
 				// those yields `undefined`s which would render as garbage. Note:
 				// the string-`key` check alone rejects primitives too (they have
 				// no `key` member); anything key-value-shaped with a string `key`
 				// (incl. Expression instances) destructures fine and is accepted.
-				if (
-					Array.isArray(expression) ||
-					typeof expression?.key !== "string"
-				) {
+				if (Array.isArray(expression) || typeof expression?.key !== "string") {
 					throw new TypeError(
 						"Invalid 'expression': expected a plain { key, operator, value } " +
 							"object with a string 'key' (arrays are not a valid expression shape)",
@@ -427,8 +435,7 @@ export class Condition {
 		type Term = { rendered: string; join: ConditionJoinOperator };
 		const terms: Term[] = [];
 
-		for (let i = 0; i < this.#content.length; i++) {
-			const o = this.#content[i];
+		for (const [i, o] of this.#content.entries()) {
 			let rendered: string | null = null;
 
 			if (o.condition) {
@@ -449,26 +456,27 @@ export class Condition {
 			//
 			// The first entry has no predecessor: there is nothing to join it
 			// to, and its negation is its own `not` flag.
-			const join: ConditionJoinOperator = i === 0
-				? (o.not ? "andNot" : "and")
-				: this.#content[i - 1].operator;
+			const predecessor = this.#content[i - 1];
+			const join: ConditionJoinOperator = predecessor
+				? predecessor.operator
+				: o.not
+					? "andNot"
+					: "and";
 			terms.push({ rendered, join });
 		}
 
-		if (terms.length === 0) return "";
+		const [first, ...rest] = terms;
+		if (!first) return "";
 
 		// The first surviving term has nothing to join to, so only the negation
 		// of its operator applies. `not` binds tighter than both `and` and `or`,
 		// so a leading `not x` needs no parentheses of its own.
-		let acc = isNegated(terms[0].join)
-			? `not ${terms[0].rendered}`
-			: terms[0].rendered;
+		let acc = isNegated(first.join) ? `not ${first.rendered}` : first.rendered;
 
 		// Left-associative render with auto-parenthesization to preserve
 		// precedence (AND binds tighter than OR in SQL).
 		let accLevel = Infinity; // atoms have highest precedence
-		for (let i = 1; i < terms.length; i++) {
-			const { rendered, join } = terms[i];
+		for (const { rendered, join } of rest) {
 			const opLevel = joinLevel(join);
 			if (opLevel > accLevel) acc = `(${acc})`;
 			acc = `${acc} ${operatorsMap[join]} ${rendered}`;
