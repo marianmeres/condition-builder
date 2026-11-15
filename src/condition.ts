@@ -42,14 +42,20 @@ export type ConditionJoinOperator = "and" | "or" | "andNot" | "orNot";
  * Internal representation type.
  *
  * Invariant: `content[i].operator` is the join operator between `content[i]`
- * and `content[i+1]` (i.e. the operator *following* this entry). The operator
- * on the last entry is a placeholder from when it was appended and is unused
- * at render time.
+ * and `content[i+1]` (i.e. the operator *following* this entry, which is the
+ * operator `content[i+1]` was added with). The operator on the last entry is a
+ * placeholder from when it was appended and is unused at render time.
+ *
+ * The first entry has no predecessor to carry the operator it was added with.
+ * Nothing precedes it, so of that operator only the negation means anything,
+ * and it is kept on the first entry itself as `not: true`. No other entry ever
+ * carries `not`.
  */
 export type ConditionContent = {
 	operator: ConditionJoinOperator;
 	condition: Condition | undefined;
 	expression: Expression | undefined;
+	not?: true;
 }[];
 
 /**
@@ -57,11 +63,17 @@ export type ConditionContent = {
  *
  * This type is used for serialization/deserialization via {@linkcode Condition.toJSON}
  * and {@linkcode Condition.restore}.
+ *
+ * An entry's `operator` joins it to the *next* entry (the last entry's operator
+ * is an unused placeholder). `not: true` marks a first entry that was added via
+ * `andNot` / `orNot`, and is only valid there: every later entry gets its
+ * negation from the `andNot` / `orNot` operator of the entry before it.
  */
 export type ConditionDump = {
 	operator: ConditionJoinOperator;
 	condition?: ConditionDump | undefined;
 	expression: ExpressionContext | undefined;
+	not?: boolean | undefined;
 }[];
 
 /** Merge helper: `overrides` wins per-key, but `undefined` values are ignored. */
@@ -84,7 +96,12 @@ function joinLevel(op: ConditionJoinOperator): number {
 	return op.startsWith("and") ? 2 : 1;
 }
 
-/** Valid join operators (also the `Condition` method names replayed by `restore`). */
+/** Whether a join operator negates the term it adds (`andNot`, `orNot`). */
+function isNegated(op: ConditionJoinOperator): boolean {
+	return op === "andNot" || op === "orNot";
+}
+
+/** Valid join operators (the values `restore` accepts where it replays one). */
 const JOIN_OPERATORS: ReadonlySet<string> = new Set([
 	"and",
 	"or",
@@ -98,60 +115,45 @@ export class Condition {
 
 	constructor(public options: ExpressionOptions = {}) {}
 
-	#setCurrentAs(operator: ConditionJoinOperator) {
-		if (this.#content.length) {
-			const current = this.#content.at(-1);
-			if (current) current.operator = operator;
-		}
-	}
-
-	#addExpression(
-		key: string,
-		operator: ExpressionOperator,
-		value: any,
-		condOperator: ConditionJoinOperator,
+	/**
+	 * Appends an expression or a sub-condition, joined with `join`.
+	 *
+	 * The join operator is written onto the *preceding* entry (see
+	 * {@linkcode ConditionContent}). The first entry has none, so its negation
+	 * is kept on the entry itself.
+	 *
+	 * `leadingNot` exists for `restore()`: in a dump the first entry's
+	 * `operator` is the join to the *next* entry (or an unused placeholder), so
+	 * whether the first entry is negated must come from the dump's `not` flag
+	 * and never from the operator being replayed.
+	 */
+	#add(
+		join: ConditionJoinOperator,
+		keyOrCond: string | Condition,
+		operator?: ExpressionOperator,
+		value?: any,
+		leadingNot: boolean = isNegated(join),
 	): Condition {
-		this.#setCurrentAs(condOperator);
-		this.#content.push({
-			condition: undefined,
-			operator: condOperator,
-			expression: new Expression(key, operator, value, this.options),
-		});
-		return this;
-	}
-
-	#addCondition(
-		condition: Condition,
-		operator: ConditionJoinOperator,
-	): Condition {
-		this.#setCurrentAs(operator);
-		// Do NOT mutate the sub-condition's `options`. Each node keeps its own
+		// Build the entry before touching `#content`: `new Expression` runs the
+		// validator, and a rejected add must leave the condition as it was.
+		//
+		// Do NOT mutate a sub-condition's `options`. Each node keeps its own
 		// options (and therefore its own validator); render-time options
 		// propagate down from ancestors via `toString()`.
-		this.#content.push({ condition, operator, expression: undefined });
+		const entry: ConditionContent[number] = keyOrCond instanceof Condition
+			? { condition: keyOrCond, operator: join, expression: undefined }
+			: {
+				condition: undefined,
+				operator: join,
+				expression: new Expression(keyOrCond, operator!, value, this.options),
+			};
+
+		const previous = this.#content.at(-1);
+		if (previous) previous.operator = join;
+		else if (leadingNot) entry.not = true;
+
+		this.#content.push(entry);
 		return this;
-	}
-
-	#and(
-		joinOperation: "and" | "andNot",
-		keyOrCond: string | Condition,
-		operator?: ExpressionOperator,
-		value?: any,
-	): Condition {
-		return keyOrCond instanceof Condition
-			? this.#addCondition(keyOrCond, joinOperation)
-			: this.#addExpression(keyOrCond, operator!, value, joinOperation);
-	}
-
-	#or(
-		joinOperation: "or" | "orNot",
-		keyOrCond: string | Condition,
-		operator?: ExpressionOperator,
-		value?: any,
-	): Condition {
-		return keyOrCond instanceof Condition
-			? this.#addCondition(keyOrCond, joinOperation)
-			: this.#addExpression(keyOrCond, operator!, value, joinOperation);
 	}
 
 	/** Adds data as a new `Expression` as an _and_ logical block. */
@@ -166,13 +168,19 @@ export class Condition {
 		operator?: ExpressionOperator,
 		value?: any,
 	): Condition {
-		return this.#and("and", keyOrCond, operator, value);
+		return this.#add("and", keyOrCond, operator, value);
 	}
 
-	/** Adds data as a new `Expression` as an _and not_ logical block. */
+	/**
+	 * Adds data as a new `Expression` as an _and not_ logical block. As the
+	 * first block (nothing to join to) it renders as a plain `not ...`.
+	 */
 	andNot(key: string, operator: ExpressionOperator, value: any): Condition;
 
-	/** Adds `Condition` as an _and not_ logical block. */
+	/**
+	 * Adds `Condition` as an _and not_ logical block. As the first block
+	 * (nothing to join to) it renders as a plain `not (...)`.
+	 */
 	andNot(condition: Condition): Condition;
 
 	/** Adds `Condition` or `Expression` data as an _and not_ logical block. */
@@ -181,7 +189,7 @@ export class Condition {
 		operator?: ExpressionOperator,
 		value?: any,
 	): Condition {
-		return this.#and("andNot", keyOrCond, operator, value);
+		return this.#add("andNot", keyOrCond, operator, value);
 	}
 
 	/** Adds data as a new `Expression` as an _or_ logical block. */
@@ -196,13 +204,19 @@ export class Condition {
 		operator?: ExpressionOperator,
 		value?: any,
 	): Condition {
-		return this.#or("or", keyOrCond, operator, value);
+		return this.#add("or", keyOrCond, operator, value);
 	}
 
-	/** Adds data as a new `Expression` as an _or not_ logical block. */
+	/**
+	 * Adds data as a new `Expression` as an _or not_ logical block. As the
+	 * first block (nothing to join to) it renders as a plain `not ...`.
+	 */
 	orNot(key: string, operator: ExpressionOperator, value: any): Condition;
 
-	/** Adds `Condition` as an _or not_ logical block. */
+	/**
+	 * Adds `Condition` as an _or not_ logical block. As the first block
+	 * (nothing to join to) it renders as a plain `not (...)`.
+	 */
 	orNot(condition: Condition): Condition;
 
 	/** Adds `Condition` or `Expression` data as an _or not_ logical block. */
@@ -211,7 +225,7 @@ export class Condition {
 		operator?: ExpressionOperator,
 		value?: any,
 	): Condition {
-		return this.#or("orNot", keyOrCond, operator, value);
+		return this.#add("orNot", keyOrCond, operator, value);
 	}
 
 	/**
@@ -272,6 +286,12 @@ export class Condition {
 	 * expressions (e.g. unary custom renderers, or `undefined` values dropped
 	 * by JSON serialization) must keep round-tripping.
 	 *
+	 * Negation of the first entry: it is negated only when it carries
+	 * `not: true` (written by {@linkcode dump} / {@linkcode toJSON} for a
+	 * condition that starts with `andNot` / `orNot`). Its `operator` is never
+	 * read as a negation, because that operator joins it to the next entry. A
+	 * non-boolean `not`, or `not: true` on any entry but the first, throws.
+	 *
 	 * @param dump - A JSON string or a `ConditionDump` array.
 	 * @param options - Optional expression options to apply during restoration.
 	 * @returns A new Condition instance with the restored structure.
@@ -300,12 +320,31 @@ export class Condition {
 			// call using the *previous* entry's stored operator (the last-entry
 			// operator is a placeholder and unused at render time — which is why
 			// it is deliberately NOT validated here).
-			const method: "and" | "or" | "andNot" | "orNot" =
-				content[Math.max(i - 1, 0)].operator;
+			//
+			// The first entry has no previous one, so it is replayed with its own
+			// operator, which only reproduces the stored placeholder: that
+			// operator is the join to the NEXT entry and says nothing about
+			// whether the first entry is negated (see `not` below).
+			const method: ConditionJoinOperator = content[Math.max(i - 1, 0)].operator;
 
 			if (!JOIN_OPERATORS.has(method)) {
 				throw new TypeError(
 					`Invalid join operator "${method}" (expected one of: and, or, andNot, orNot)`,
+				);
+			}
+
+			// A negated first entry is flagged with `not: true`. On any later
+			// entry the flag would be a second, conflicting way to say what the
+			// preceding operator already says, so it is refused instead of being
+			// silently ignored (which would render the opposite filter).
+			const not = expOrCond.not;
+			if (not != null && typeof not !== "boolean") {
+				throw new TypeError("Invalid 'not': expected a boolean");
+			}
+			if (not && i > 0) {
+				throw new TypeError(
+					"Invalid 'not': only the first entry can carry it (a later entry is " +
+						"negated by the andNot / orNot operator of the entry before it)",
 				);
 			}
 
@@ -314,7 +353,7 @@ export class Condition {
 					JSON.stringify(expOrCond.condition),
 					options,
 				);
-				cond[method](restored);
+				cond.#add(method, restored, undefined, undefined, not === true);
 			} else {
 				const expression = expOrCond?.expression!;
 				// Guard against silently-corrupting shapes (e.g. `expression`
@@ -333,7 +372,7 @@ export class Condition {
 					);
 				}
 				const { key, operator, value } = expression;
-				cond[method](key, operator, value);
+				cond.#add(method, key, operator, value, not === true);
 			}
 		}
 
@@ -352,6 +391,16 @@ export class Condition {
 	 * Example: `.and("a", eq, 1).or("b", eq, 2).and("c", eq, 3)` renders as
 	 * `(a=1 or b=2) and c=3`, not `a=1 or b=2 and c=3` (which SQL would
 	 * parse as `a=1 or (b=2 and c=3)`).
+	 *
+	 * A condition whose first block was added via `andNot` / `orNot` renders
+	 * with a leading `not` (there is nothing to join it to, but it is still
+	 * negated): `.andNot("a", eq, 1).and("b", eq, 2)` renders as
+	 * `not a=1 and b=2`.
+	 *
+	 * Empty sub-conditions are skipped together with the operator they were
+	 * added with; every other term keeps its own:
+	 * `.and("a", eq, 1).or(new Condition()).and("b", eq, 2)` renders as
+	 * `a=1 and b=2`.
 	 *
 	 * @param options - Optional rendering options. Any defined keys override
 	 *                  the instance's own options and propagate to nested
@@ -374,9 +423,9 @@ export class Condition {
 			orNot: "or not",
 		};
 
-		type Term = { rendered: string; join: ConditionJoinOperator | null };
+		// Each surviving term, with the operator it was added with.
+		type Term = { rendered: string; join: ConditionJoinOperator };
 		const terms: Term[] = [];
-		let lastSurvivingIdx = -1;
 
 		for (let i = 0; i < this.#content.length; i++) {
 			const o = this.#content[i];
@@ -392,28 +441,37 @@ export class Condition {
 
 			if (rendered === null) continue;
 
-			// Connector between this surviving term and the previous surviving
-			// term is the operator stored on the previous *surviving* entry
-			// (content[i].operator is the connector that follows content[i]).
-			const join = lastSurvivingIdx === -1
-				? null
-				: this.#content[lastSurvivingIdx].operator;
+			// The operator an entry was added with is stored on its *direct*
+			// predecessor (content[i].operator is the connector that follows
+			// content[i]), whether or not that predecessor renders. A skipped
+			// (empty) sub-condition drops out together with the operator it was
+			// itself added with; it must not hand that operator to the next term.
+			//
+			// The first entry has no predecessor: there is nothing to join it
+			// to, and its negation is its own `not` flag.
+			const join: ConditionJoinOperator = i === 0
+				? (o.not ? "andNot" : "and")
+				: this.#content[i - 1].operator;
 			terms.push({ rendered, join });
-			lastSurvivingIdx = i;
 		}
 
 		if (terms.length === 0) return "";
-		if (terms.length === 1) return terms[0].rendered;
+
+		// The first surviving term has nothing to join to, so only the negation
+		// of its operator applies. `not` binds tighter than both `and` and `or`,
+		// so a leading `not x` needs no parentheses of its own.
+		let acc = isNegated(terms[0].join)
+			? `not ${terms[0].rendered}`
+			: terms[0].rendered;
 
 		// Left-associative render with auto-parenthesization to preserve
 		// precedence (AND binds tighter than OR in SQL).
-		let acc = terms[0].rendered;
 		let accLevel = Infinity; // atoms have highest precedence
 		for (let i = 1; i < terms.length; i++) {
 			const { rendered, join } = terms[i];
-			const opLevel = joinLevel(join!);
+			const opLevel = joinLevel(join);
 			if (opLevel > accLevel) acc = `(${acc})`;
-			acc = `${acc} ${operatorsMap[join!]} ${rendered}`;
+			acc = `${acc} ${operatorsMap[join]} ${rendered}`;
 			accLevel = opLevel;
 		}
 		return acc;

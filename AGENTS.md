@@ -205,9 +205,20 @@ const sql = new Condition()
   expressions round-trip). BC note: a truthy non-string `key` (e.g. `key: 123`) used to
   render `"123=..."` and now throws.
 - **Internal invariant**: `content[i].operator` is the join operator between `content[i]`
-  and `content[i+1]`. The last entry's operator is an unused placeholder at render time —
-  and `restore()` accordingly does not validate it in a multi-entry dump; but in a
-  SINGLE-entry dump the sole entry's operator IS the replayed method, so it IS validated.
+  and `content[i+1]` (the operator `content[i+1]` was added with). The last entry's
+  operator is an unused placeholder at render time — and `restore()` accordingly does not
+  validate it in a multi-entry dump; but in a SINGLE-entry dump the sole entry's operator
+  IS the replayed one, so it IS validated.
+- **Leading negation**: a first block added via `andNot`/`orNot` renders `not ...`. It has
+  no predecessor to hold its operator, so the entry itself carries `not: true` (in memory
+  and in dumps). `not` is valid on the first entry only; `restore()` throws on a
+  non-boolean `not` or on `not: true` elsewhere.
+- **Never read the first entry's `operator` as a negation**: it is the join to the next
+  entry, or a placeholder. condition-parser writes `andNot`/`orNot` there for a negated
+  single-term group (`a:b and not (c:d)`), so doing so would double-negate its dumps.
+- **Empty sub-conditions** are skipped at render time together with the operator they were
+  added with. A rendered term's join is always `content[i-1].operator`, even when
+  `content[i-1]` itself is skipped.
 
 ## Development
 

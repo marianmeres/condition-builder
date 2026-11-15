@@ -89,6 +89,23 @@ assertEquals(c2.toString(), "a=b or c!=d or (e<f and g=h or (i~*j and k!~*l))");
 const structure = c.toJSON();
 ```
 
+## Negation
+
+`andNot(...)` and `orNot(...)` negate the block they add. As the _first_ call
+there is nothing to join to, so both render as a plain `not`:
+
+```ts
+new Condition()
+	.and("a", OPERATOR.eq, "b")
+	.andNot("c", OPERATOR.eq, "d")
+	.toString(); // "a=b and not c=d"
+
+new Condition()
+	.andNot("deleted", OPERATOR.eq, true)
+	.and("owner", OPERATOR.eq, 1)
+	.toString(); // "not deleted=true and owner=1"
+```
+
 ## Operator precedence
 
 SQL's `AND` binds tighter than `OR`. Since the builder API is left-associative
@@ -243,11 +260,11 @@ const { options, params } = pgParameterized();
 
 const c = new Condition()
 	.and("id", OPERATOR.in, [1, 2, 3])
-	.and("name", OPERATOR.eq, "'; drop table users; --");
+	.and("name", OPERATOR.eq, "O'Brien"); // untrusted input, note the quote
 
 const sql = c.toString(options);
 // "id" in ($1,$2,$3) and "name"=$4
-// params: [1, 2, 3, "'; drop table users; --"]
+// params: [1, 2, 3, "O'Brien"]
 
 // Pass to your driver:
 // await client.query(`select * from users where ${sql}`, params);

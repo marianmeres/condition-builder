@@ -2,6 +2,66 @@
 
 ## Unreleased
 
+### Leading `andNot` / `orNot`, and skipped empty sub-conditions (2026-11-15)
+
+Two `toString()` bugs that rendered a filter other than the one that was built
+([#1](https://github.com/marianmeres/condition-builder/issues/1)).
+
+- **A leading `andNot` / `orNot` lost its `not`.**
+  `new Condition().andNot("deleted", OPERATOR.eq, true)` rendered `deleted=true`; it now
+  renders `not deleted=true`. The same goes for a sub-condition
+  (`.andNot(new Condition()...)` renders `not (...)`), at every nesting level, and for the
+  first block that renders when only empty sub-conditions precede it.
+- **A skipped empty sub-condition passed its join operator on to the next block.**
+  `.and(a).or(new Condition()).and(b)` rendered `a or b`, and
+  `.and(a).andNot(new Condition()).or(c)` rendered `a and not c`, negating a block that
+  was never negated. An empty sub-condition is now skipped together with the operator it
+  was added with, and every other block keeps its own: `a and b`, `a or c`.
+
+**Dump format.** A dump stores each block's join operator on the _preceding_ entry, so the
+first block's operator had nowhere to go and was lost as soon as a second block was added.
+A first entry added via `andNot` / `orNot` now carries `not: true`:
+
+```json
+[
+	{
+		"operator": "and",
+		"expression": { "key": "a", "operator": "eq", "value": 1 },
+		"not": true
+	},
+	{ "operator": "and", "expression": { "key": "b", "operator": "eq", "value": 2 } }
+]
+```
+
+Nothing else about the format changed: a condition that does not start with a negation
+dumps byte-for-byte as before. `ConditionDump` entries gained the optional
+`not?: boolean`.
+
+`restore()` negates the first entry only when it carries `not: true`. A `not` that is not
+a boolean, or `not: true` on any entry but the first, throws a `TypeError` (ignoring it
+would render the opposite filter).
+
+**BC notes:**
+
+- **Output changes for code that starts a condition with `andNot` / `orNot`**, and for
+  code that adds a block right after an empty sub-condition with a different join
+  operator. Both used to render the wrong filter; review such call sites if anything
+  downstream compensated for it.
+- **Dumps written by earlier versions restore and render as before**, with the one
+  exception below. In particular the first entry's `operator` is never read as a negation:
+  it is the join to the next entry or, in a single-entry dump, a placeholder, and
+  condition-parser writes `andNot` / `orNot` there for a negated single-term group such as
+  `a:b and not (c:d)`. So an older dump of a condition that started with `andNot` /
+  `orNot` keeps rendering without the `not`: with two or more entries the negation was
+  never stored, and with one entry it cannot be told apart from a placeholder. Rebuild
+  such dumps from their source.
+- The exception: an older dump that holds an empty sub-condition followed by another block
+  now renders that block with its own operator, as described above.
+- Code that reads a `ConditionDump` itself instead of going through `restore()` has to
+  learn the `not` flag to honor a leading negation.
+- A rejected add (the validator throws) no longer overwrites the previous entry's join
+  operator.
+
 ### `Condition.restore()` input validation (2026-07-17)
 
 `restore()` now validates the dump shape and throws a `TypeError` on invalid data (as its

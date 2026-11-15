@@ -144,9 +144,21 @@ const cond = new Condition()
 cond.toString(); // "a=1 and not b=2"
 ```
 
+**As the first call:** there is nothing to join to, so the block renders as a plain `not`
+(the same holds for `orNot`):
+
+```ts
+const cond = new Condition()
+	.andNot("deleted", OPERATOR.eq, true)
+	.and("owner", OPERATOR.eq, 1);
+
+cond.toString(); // "not deleted=true and owner=1"
+```
+
 ##### `orNot(key, operator, value): Condition`
 
-Adds an expression as an OR NOT logical block.
+Adds an expression as an OR NOT logical block. As the first call it renders as a plain
+`not`, same as `andNot`.
 
 ```ts
 orNot(key: string, operator: ExpressionOperator, value: any): Condition
@@ -196,6 +208,21 @@ const data = cond.toJSON();
 // [{ operator: "and", expression: { key: "a", operator: "eq", value: "b" } }]
 ```
 
+**Dump shape:** an entry's `operator` is the join to the **next** entry (the last entry's
+operator is an unused placeholder). The first entry has no entry before it to hold the
+operator it was added with, so when that was `andNot` / `orNot` it carries `not: true`:
+
+```ts
+new Condition()
+	.andNot("a", OPERATOR.eq, 1)
+	.and("b", OPERATOR.eq, 2)
+	.toJSON();
+// [
+//   { operator: "and", expression: { key: "a", operator: "eq", value: 1 }, not: true },
+//   { operator: "and", expression: { key: "b", operator: "eq", value: 2 } },
+// ]
+```
+
 ##### `dump(): string`
 
 Returns the condition as a JSON string.
@@ -230,6 +257,13 @@ toString(options?: Partial<ExpressionRenderersOptions>): string
 left-associative, the output is auto-parenthesized so that mixed AND/OR chains parse as
 SQL the way they read in code. For example, `.and(a).or(b).and(c)` renders as
 `(a or b) and c`, not `a or b and c` (which SQL would parse as `a or (b and c)`).
+
+**Leading negation:** a condition whose first block was added via `andNot` / `orNot`
+renders with a leading `not`, e.g. `not a=1 and b=2`.
+
+**Empty sub-conditions:** a sub-condition that is empty (see `isEmpty()`) is skipped
+together with the join operator it was added with. Every other block keeps its own:
+`.and(a).or(new Condition()).and(b)` renders as `a and b`.
 
 **Example:**
 
@@ -273,6 +307,12 @@ value with a **string `key`** — notably, `expression: [{ ... }]` (array-wrappe
 common hand-authoring mistake that is rejected. Deliberately NOT validated: the
 expression's `operator` and `value` members (custom string operators and
 valueless/`undefined`-value expressions keep round-tripping).
+
+**Negation of the first entry:** the first entry is negated only when it carries
+`not: true`. Its `operator` is never read as a negation, because that operator is the join
+to the next entry (or, in a single-entry dump, a placeholder). A `not` that is not a
+boolean, or `not: true` on any entry but the first, throws a `TypeError`: a later entry is
+negated by the `andNot` / `orNot` operator of the entry before it.
 
 **Example:**
 
@@ -403,8 +443,14 @@ type ConditionDump = {
 	operator: ConditionJoinOperator;
 	condition?: ConditionDump | undefined;
 	expression: ExpressionContext | undefined;
+	not?: boolean | undefined;
 }[];
 ```
+
+- `operator` - The join between this entry and the **next** one. On the last entry it is
+  an unused placeholder.
+- `not` - `true` on a first entry that was added via `andNot` / `orNot`. Only valid on the
+  first entry.
 
 ### ExpressionOperator
 

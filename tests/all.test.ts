@@ -495,3 +495,271 @@ Deno.test("restore throws on entries()-iterable non-array dumps", () => {
 		);
 	}
 });
+
+// --- leading andNot/orNot + skipped empty sub-conditions (issue #1) ------
+
+Deno.test("leading andNot/orNot renders the negation", () => {
+	// expression
+	assertEquals(
+		new Condition().andNot("deleted", OPERATOR.eq, true).toString(),
+		"not deleted=true",
+	);
+	assertEquals(
+		new Condition().orNot("deleted", OPERATOR.eq, true).toString(),
+		"not deleted=true",
+	);
+	// followed by more terms (`not` binds tighter than and/or: no parens needed)
+	assertEquals(
+		new Condition()
+			.orNot("a", OPERATOR.eq, 1)
+			.and("b", OPERATOR.eq, 2)
+			.toString(),
+		"not a=1 and b=2",
+	);
+	// sub-condition
+	assertEquals(
+		new Condition()
+			.andNot(new Condition().and("a", OPERATOR.eq, 1).or("b", OPERATOR.eq, 2))
+			.and("c", OPERATOR.eq, 3)
+			.toString(),
+		"not (a=1 or b=2) and c=3",
+	);
+	// nested
+	assertEquals(
+		new Condition()
+			.and("owner", OPERATOR.eq, 1)
+			.and(new Condition().andNot("deleted", OPERATOR.eq, true))
+			.toString(),
+		"owner=1 and (not deleted=true)",
+	);
+	// a plain leading and/or still renders nothing in front
+	assertEquals(new Condition().or("a", OPERATOR.eq, 1).toString(), "a=1");
+});
+
+Deno.test("leading negation keeps the left-associative precedence", () => {
+	// ((not a or b) and c)
+	const c = new Condition()
+		.orNot("a", OPERATOR.eq, 1)
+		.or("b", OPERATOR.eq, 2)
+		.and("c", OPERATOR.eq, 3);
+	assertEquals(c.toString(), "(not a=1 or b=2) and c=3");
+});
+
+Deno.test("leading negation goes through render options", () => {
+	const { options, params } = pgParameterized();
+	const c = new Condition()
+		.andNot("deleted", OPERATOR.eq, true)
+		.and("id", OPERATOR.in, [1, 2]);
+	assertEquals(c.toString(options), `not "deleted"=$1 and "id" in ($2,$3)`);
+	assertEquals(params, [true, 1, 2]);
+});
+
+Deno.test("leading negation survives dump/restore", () => {
+	const cases = [
+		// single entry
+		new Condition().andNot("a", OPERATOR.eq, 1),
+		new Condition().orNot("a", OPERATOR.eq, 1),
+		// the second add overwrites the first entry's operator, not its negation
+		new Condition().orNot("a", OPERATOR.eq, 1).and("b", OPERATOR.eq, 2),
+		new Condition().andNot("a", OPERATOR.eq, 1).orNot("b", OPERATOR.eq, 2),
+		// sub-conditions, leading and nested
+		new Condition()
+			.andNot(new Condition().and("a", OPERATOR.eq, 1).or("b", OPERATOR.eq, 2))
+			.or("c", OPERATOR.eq, 3),
+		new Condition()
+			.and("a", OPERATOR.eq, 1)
+			.or(new Condition().orNot("b", OPERATOR.eq, 2).and("c", OPERATOR.eq, 3)),
+	];
+	for (const c of cases) {
+		const restored = Condition.restore(c.dump());
+		assertEquals(restored.toJSON(), c.toJSON());
+		assertEquals(restored.toString(), c.toString());
+		// object-form dump too
+		assertEquals(Condition.restore(c.toJSON()).toString(), c.toString());
+	}
+	assertEquals(cases[2].toString(), "not a=1 and b=2");
+	assertEquals(cases[5].toString(), "a=1 or (not b=2 and c=3)");
+});
+
+Deno.test("only a negated first entry carries `not` in the dump", () => {
+	assertEquals(
+		new Condition()
+			.andNot("a", OPERATOR.eq, 1)
+			.andNot("b", OPERATOR.eq, 2)
+			.toJSON(),
+		[
+			{
+				operator: "andNot",
+				expression: { key: "a", operator: "eq", value: 1 },
+				not: true,
+			},
+			{ operator: "andNot", expression: { key: "b", operator: "eq", value: 2 } },
+		],
+	);
+	// not negated: the dump is what it always was
+	assertEquals(
+		new Condition().and("a", OPERATOR.eq, 1).andNot("b", OPERATOR.eq, 2).dump(),
+		'[{"operator":"andNot","expression":{"key":"a","operator":"eq","value":1}},' +
+			'{"operator":"andNot","expression":{"key":"b","operator":"eq","value":2}}]',
+	);
+});
+
+Deno.test("restore never reads the first entry's operator as a negation (BC)", () => {
+	// A first entry's `operator` is the join to the NEXT entry, or (single
+	// entry) an unused placeholder. condition-parser writes the outer join
+	// there for a group: "a:b and not (c:d)" parses to exactly this dump.
+	const parsed = [
+		{
+			expression: { key: "a", operator: "eq", value: "b" },
+			operator: "andNot",
+		},
+		{
+			condition: [
+				{
+					expression: { key: "c", operator: "eq", value: "d" },
+					operator: "andNot",
+				},
+			],
+			operator: "andNot",
+		},
+	];
+	const c = Condition.restore(parsed as any);
+	// NOT "not a=b and not (not c=d)"
+	assertEquals(c.toString(), "a=b and not (c=d)");
+	assertEquals(c.toJSON(), parsed as any);
+
+	// same for a dump written before the `not` flag existed
+	const legacy =
+		'[{"operator":"orNot","expression":{"key":"a","operator":"eq","value":1}}]';
+	assertEquals(Condition.restore(legacy).toString(), "a=1");
+	assertEquals(Condition.restore(legacy).dump(), legacy);
+});
+
+Deno.test("restore validates the `not` flag", () => {
+	const a = { key: "a", operator: "eq", value: 1 };
+	const b = { key: "b", operator: "eq", value: 2 };
+
+	// first entry: honored
+	assertEquals(
+		Condition.restore([
+			{ operator: "or", expression: a, not: true },
+			{ operator: "or", expression: b },
+		]).toString(),
+		"not a=1 or b=2",
+	);
+	// falsy flags are "not negated", wherever they are
+	for (const not of [false, null, undefined]) {
+		assertEquals(
+			Condition.restore([
+				{ operator: "and", expression: a, not },
+				{ operator: "and", expression: b, not },
+			] as any).toString(),
+			"a=1 and b=2",
+		);
+	}
+	// non-boolean
+	for (const not of ["true", 1, {}]) {
+		assertThrows(
+			() => Condition.restore([{ operator: "and", expression: a, not }] as any),
+			TypeError,
+			"Invalid 'not'",
+		);
+	}
+	// anywhere but first: silently ignoring it would render the opposite filter
+	assertThrows(
+		() =>
+			Condition.restore([
+				{ operator: "and", expression: a },
+				{ operator: "and", expression: b, not: true },
+			]),
+		TypeError,
+		"only the first entry",
+	);
+	// nested levels have a first entry of their own
+	assertEquals(
+		Condition.restore([
+			{ operator: "and", expression: a },
+			{
+				operator: "and",
+				condition: [{ operator: "and", expression: b, not: true }],
+			},
+		] as any).toString(),
+		"a=1 and (not b=2)",
+	);
+});
+
+Deno.test("a skipped empty sub-condition takes its own join operator with it", () => {
+	// the next term keeps the operator IT was added with
+	assertEquals(
+		new Condition()
+			.and("a", OPERATOR.eq, 1)
+			.or(new Condition())
+			.and("b", OPERATOR.eq, 2)
+			.toString(),
+		"a=1 and b=2",
+	);
+	// ...in particular, it does not inherit a negation meant for the empty one
+	assertEquals(
+		new Condition()
+			.and("a", OPERATOR.eq, 1)
+			.andNot(new Condition())
+			.or("c", OPERATOR.eq, 3)
+			.toString(),
+		"a=1 or c=3",
+	);
+	// several in a row, incl. nested-empty
+	assertEquals(
+		new Condition()
+			.and("a", OPERATOR.eq, 1)
+			.orNot(new Condition())
+			.or(new Condition().and(new Condition()))
+			.andNot("b", OPERATOR.eq, 2)
+			.toString(),
+		"a=1 and not b=2",
+	);
+	// precedence is computed from the surviving terms' own operators
+	assertEquals(
+		new Condition()
+			.and("a", OPERATOR.eq, 1)
+			.and(new Condition())
+			.or("b", OPERATOR.eq, 2)
+			.or(new Condition())
+			.and("c", OPERATOR.eq, 3)
+			.toString(),
+		"(a=1 or b=2) and c=3",
+	);
+});
+
+Deno.test("empty sub-conditions in front: the first surviving term keeps its negation", () => {
+	// skipped leading entry + negated term
+	const c = new Condition().and(new Condition()).orNot("b", OPERATOR.eq, 1);
+	assertEquals(c.toString(), "not b=1");
+	assertEquals(Condition.restore(c.dump()).toString(), "not b=1");
+
+	// a negated leading EMPTY sub-condition is skipped, negation included
+	const c2 = new Condition()
+		.andNot(new Condition())
+		.and("b", OPERATOR.eq, 1)
+		.or("c", OPERATOR.eq, 2);
+	assertEquals(c2.toString(), "b=1 or c=2");
+	assertEquals(Condition.restore(c2.dump()).toString(), "b=1 or c=2");
+	assertEquals(Condition.restore(c2.dump()).toJSON(), c2.toJSON());
+});
+
+Deno.test("a rejected add leaves the condition untouched", () => {
+	const c = new Condition({
+		validate: ({ key }) => {
+			if (key === "bad") throw new TypeError("nope");
+		},
+	});
+	c.and("a", OPERATOR.eq, 1);
+	const before = c.dump();
+	assertThrows(() => c.orNot("bad", OPERATOR.eq, 2), TypeError, "nope");
+	assertEquals(c.dump(), before);
+
+	// ...also when it would have been the first (negated) entry
+	const c2 = new Condition(c.options);
+	assertThrows(() => c2.andNot("bad", OPERATOR.eq, 2), TypeError, "nope");
+	c2.and("a", OPERATOR.eq, 1);
+	assertEquals(c2.toString(), "a=1");
+});
